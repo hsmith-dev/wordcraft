@@ -684,16 +684,20 @@ pub fn refresh_date_fields(doc: &mut wordcraft_doc::Document) {
     }
 }
 
-/// What an updated date field shows, or `None` to keep its `result`. DATE, TIME and PRINTDATE
-/// show now. CREATEDATE shows when the document was created and SAVEDATE when it was last saved
+/// What an updated date field shows, or `None` to keep its `result`. DATE and TIME show now.
+/// CREATEDATE shows when the document was created and SAVEDATE when it was last saved
 /// (ECMA-376 §17.16.5.11, §17.16.5.54): the core properties' `created` and `modified`, not now.
 /// A new document, never saved, has neither yet and saving stamps now. A file opened without
 /// one, or with one that can't be read, keeps any result it already has; when inserted with
 /// none, it shows today's date (the date a save would stamp).
+///
+/// PRINTDATE shows when the document was last printed, the core `lastPrinted`, and follows the
+/// same rules when nothing readable says when that was (#11984).
 fn date_field_text(s: &Session, name: &str, pic: &str, lang: Option<&str>, result: &str) -> Option<String> {
     let stamp = match name {
         "CREATEDATE" => Some(s.doc.core.created.trim()),
         "SAVEDATE" => Some(s.doc.core.modified.trim()),
+        "PRINTDATE" => Some(s.doc.core.last_printed.trim()),
         _ => None,
     };
     if let Some((unix, offset)) = stamp.and_then(stamp_at) {
@@ -711,7 +715,7 @@ fn field_lang(doc: &wordcraft_doc::Document, p: &wordcraft_doc::Paragraph, k: us
     doc.styles.resolve_char(p.props.style.as_deref(), p.props_of_char(off)).lang
 }
 
-/// A core-properties date (`created`, `modified`) as seconds since the epoch and the UTC offset to
+/// A core-properties date (`created`, `modified`, `lastPrinted`) as seconds since the epoch and the UTC offset to
 /// show it at: an instant (`2019-05-05T12:00:00Z`, any offset or fraction, or without the seconds,
 /// `2019-05-05T12:00Z`, as W3CDTF allows) at the local offset, or a calendar date (`2019-05-05`)
 /// at its own midnight, whatever the time zone. `None` for another form or a date before 1970.

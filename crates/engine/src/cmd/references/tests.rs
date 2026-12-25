@@ -840,6 +840,40 @@ fn savedate_shows_the_last_saved_time_on_update() {
     assert_eq!(fields(&s)[0].1, before);
 }
 
+/// PRINTDATE shows when the document was last printed: the core `lastPrinted` instant, stored in
+/// UTC, on the local calendar -- not the moment of the update (#11984). Half an hour before
+/// midnight UTC is the next day east of Greenwich.
+#[test]
+fn printdate_shows_the_last_printed_time_on_update() {
+    use crate::cmd::TEST_ZONE;
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TEST_ZONE.with(|z| z.set(None));
+        }
+    }
+    let _reset = Reset;
+    let mut s = Session::new(wordcraft_doc::Document::new());
+    s.doc.core.last_printed = "2019-06-06T23:30:00Z".into();
+    s.run("insert.field", &json!({"instr": r#"PRINTDATE \@ "yyyy-MM-dd HH:mm""#, "result": "2019-05-05 09:00"})).unwrap();
+    for (zone, shown) in [((|_| 2 * 3600) as fn(u64) -> i64, "2019-06-07 01:30"), (|_| -5 * 3600, "2019-06-06 18:30")] {
+        TEST_ZONE.with(|z| z.set(Some(zone)));
+        s.run("references.updateFields", &json!({})).unwrap();
+        assert_eq!(fields(&s)[0].1, shown);
+    }
+    // Saving is not printing: the print time stands, and so does the field.
+    s.stamp_save();
+    s.run("references.updateFields", &json!({})).unwrap();
+    assert_eq!(fields(&s)[0].1, "2019-06-06 18:30");
+    // A file that doesn't say when it was printed, or says it unreadably, keeps the field's result.
+    s.path = Some(std::env::temp_dir().join("opened.docx"));
+    for unread in ["", "last week"] {
+        s.doc.core.last_printed = unread.into();
+        s.run("references.updateFields", &json!({})).unwrap();
+        assert_eq!(fields(&s)[0].1, "2019-06-06 18:30", "{unread:?}");
+    }
+}
+
 /// A creation date that can't be read leaves the field's result as it was; a document that has
 /// never been saved is created now (saving stamps that time as its creation date).
 #[test]

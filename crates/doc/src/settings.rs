@@ -65,6 +65,10 @@ pub struct CoreProps {
     pub last_modified_by: String,
     pub created: String,
     pub modified: String,
+    /// When the document was last printed (`cp:lastPrinted`, a W3CDTF time); empty when it never
+    /// was, or the file doesn't say.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub last_printed: String,
     pub revision: u32,
 }
 

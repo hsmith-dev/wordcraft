@@ -44,6 +44,9 @@ pub(crate) struct TagEntry {
     /// Where it is first read: the page (in the order pages are drawn) and the place there of
     /// the item it came from (`Page::reading`). The tree is in this order, not the drawing order.
     pub(crate) at: (usize, usize),
+    /// For a repeated header row's copy kept as content: the index in the source path of the
+    /// table it is a header row of, which starts a new part with it (`Exporter::repeat`).
+    pub(crate) part: Option<usize>,
 }
 
 /// What the content being drawn is, for tagging.
@@ -68,6 +71,8 @@ struct TableNode {
     path: DocPath,
     /// The page (`TagEntry::at`) of the last entry put in it.
     page: usize,
+    /// The page of the repeated header row it was started with ([`TagEntry::part`]).
+    part: Option<usize>,
     rows: Vec<RowNode>,
 }
 
@@ -145,8 +150,9 @@ pub(crate) fn build_tag_tree(doc: &Document, tags: Vec<TagEntry>) -> TagTree {
             Some((StoryRef::Part(id), _)) if is_box(doc, id) => Some(id),
             _ => None,
         };
+        let new_part = e.part;
         let add = |nodes: &mut Vec<StructNode>| match e.source {
-            Some((story, path)) => insert_into_nodes(nodes, story, &path, page, |cell| cell.extend(group.map(StructNode::Leaf))),
+            Some((story, path)) => insert_into_nodes(nodes, story, &path, (page, new_part), |cell| cell.extend(group.map(StructNode::Leaf))),
             None => nodes.extend(group.map(StructNode::Leaf)),
         };
         let Some(id) = part else {
@@ -164,7 +170,7 @@ pub(crate) fn build_tag_tree(doc: &Document, tags: Vec<TagEntry>) -> TagTree {
             }
         };
         match anchor_cell(doc, &anchors, &linked, id) {
-            Some((story, path)) => insert_into_nodes(&mut roots, *story, path, page, add_in_section),
+            Some((story, path)) => insert_into_nodes(&mut roots, *story, path, (page, None), add_in_section),
             None => add_in_section(&mut roots),
         }
     }
@@ -221,8 +227,14 @@ fn part_starts(doc: &Document, nodes: &[StructNode], copy: bool, parts: &mut Par
 }
 
 /// Run `add` on the children of the cell holding `path` (`nodes` itself outside tables), making
-/// the tables, rows and cells on the way.
-fn insert_into_nodes(mut nodes: &mut Vec<StructNode>, story: StoryRef, path: &DocPath, page: usize, add: impl FnOnce(&mut Vec<StructNode>)) {
+/// the tables, rows and cells on the way. `new_part`: [`TagEntry::part`].
+fn insert_into_nodes(
+    mut nodes: &mut Vec<StructNode>,
+    story: StoryRef,
+    path: &DocPath,
+    (page, new_part): (usize, Option<usize>),
+    add: impl FnOnce(&mut Vec<StructNode>),
+) {
     let mut k = 0usize;
     while k.saturating_add(3) < path.0.len() {
         let Some(prefix) = path.0.get(..=k) else { break };
@@ -234,15 +246,17 @@ fn insert_into_nodes(mut nodes: &mut Vec<StructNode>, story: StoryRef, path: &Do
 
         // Rows continued on a later page go in a table of their own when something was read
         // after the table's earlier rows (a footer or header link), so they are read after it,
-        // as a continued paragraph is (#8928).
-        let table_pos = nodes
-            .iter()
-            .rposition(|n| matches!(n, StructNode::Table(t) if t.story == story && t.path == table_path))
-            .filter(|&pos| pos + 1 == nodes.len() || matches!(nodes.get(pos), Some(StructNode::Table(t)) if t.page == page));
+        // as a continued paragraph is (#8928). A repeated header row that is content starts such a
+        // table, and only the rest of that header joins it (#12973).
+        let part = (new_part == Some(k)).then_some(page);
+        let table_pos = nodes.iter().rposition(|n| matches!(n, StructNode::Table(t) if t.story == story && t.path == table_path)).filter(|&pos| {
+            let Some(StructNode::Table(t)) = nodes.get(pos) else { return false };
+            if part.is_some() { t.part == part } else { pos + 1 == nodes.len() || t.page == page }
+        });
         let table_pos = match table_pos {
             Some(pos) => pos,
             None => {
-                nodes.push(StructNode::Table(TableNode { story, path: table_path, page, rows: Vec::new() }));
+                nodes.push(StructNode::Table(TableNode { story, path: table_path, page, part, rows: Vec::new() }));
                 nodes.len() - 1
             }
         };

@@ -17,6 +17,9 @@ use draw::TextClip;
 mod nav;
 mod objects;
 pub(crate) use objects::ObjectLookup;
+mod repeat;
+use repeat::Repeat;
+pub(crate) use repeat::Repeats;
 mod text;
 
 /// Where a link annotation's `OBJR` attaches in the structure tree.
@@ -86,6 +89,10 @@ pub(crate) struct Exporter<'a> {
     /// Bookmarks by exact name, and by ASCII-lowercased name for the case-blind fallback; the
     /// first in document order wins either way.
     pub(crate) bookmarks: std::cell::OnceCell<(HashMap<String, wordcraft_doc::Pos>, HashMap<String, wordcraft_doc::Pos>)>,
+    /// The header rows of tables drawn so far, for telling their repeated copies.
+    pub(crate) repeats: Repeats,
+    /// Set while a repeated header row's copy is drawn as content ([`TagEntry::part`]).
+    pub(crate) part: Option<usize>,
 }
 
 impl Exporter<'_> {
@@ -201,7 +208,7 @@ impl Exporter<'_> {
                 self.figure_links.clear();
                 // A figure in a text box belongs to its section even outside a table.
                 let source = source.filter(|(st, p)| matches!(st, StoryRef::Part(_)) || p.0.len() >= 4).map(|(st, p)| (st, p.clone()));
-                self.tags.push(TagEntry { kind: Tag::Div.into(), children: vec![Node::Group(g)], source, at: self.at });
+                self.tags.push(TagEntry { kind: Tag::Div.into(), children: vec![Node::Group(g)], source, at: self.at, part: self.part });
             }
         }
     }
@@ -280,7 +287,7 @@ impl Exporter<'_> {
             LinkTag::Group { at, .. } | LinkTag::Standalone(at) => at,
         };
         let g = TagGroup::with_children(Tag::Link, vec![Node::Leaf(annot_id)]);
-        self.tags.push(TagEntry { kind: Tag::Div.into(), children: vec![Node::Group(g)], source: None, at });
+        self.tags.push(TagEntry { kind: Tag::Div.into(), children: vec![Node::Group(g)], source: None, at, part: None });
     }
 
     /// One draw of a paragraph's line, tagged for what it is: text as the paragraph's content
@@ -372,7 +379,24 @@ impl Exporter<'_> {
         for (i, it) in page.items.iter().enumerate() {
             self.at.1 = page.reading.get(i).copied().unwrap_or(i).saturating_add(1).min(usize::MAX - 1);
             let draws = shown.draws(it, &dopts);
+            let first_link = self.links.len();
             self.picture_links(&draws, page_bounds);
+            let header = if self.opts.tagged { self.header_item(it) } else { None };
+            match header.as_ref().map(|(key, k)| self.repeat(key, *k, (page, i), first_link)) {
+                Some(Repeat::Artifact) => {
+                    self.tagged(s, Role::Artifact(ArtifactType::PaginationOther), None, |me, s| {
+                        for d in visual_text_order(&draws).into_iter().filter_map(|i| draws.get(i)) {
+                            me.draw(s, d);
+                        }
+                    });
+                    if let Some((key, _)) = &header {
+                        self.link_copy(key, first_link);
+                    }
+                    continue;
+                }
+                Some(Repeat::Content { part }) => self.part = part,
+                None => {}
+            }
             match it {
                 // Note continuation notices share the decoration story but carry a block path.
                 Placed::Lines { story, path, para, l0, l1, .. } if *story != wordcraft_layout::DECOR_STORY || !path.0.is_empty() => {
@@ -424,7 +448,12 @@ impl Exporter<'_> {
                     }
                 }),
             }
+            self.part = None;
+            if let Some((key, _)) = header {
+                self.header_drawn(key, first_link);
+            }
         }
+        self.note_loose_links();
     }
 
     /// A heading's text for bookmarks and tags: what the pages show. That leaves out what its
@@ -462,7 +491,13 @@ impl Exporter<'_> {
             }
             return i;
         }
-        self.tags.push(TagEntry { kind: heading.unwrap_or_else(|| Tag::P.into()), children: Vec::new(), source: Some(key.clone()), at: self.at });
+        self.tags.push(TagEntry {
+            kind: heading.unwrap_or_else(|| Tag::P.into()),
+            children: Vec::new(),
+            source: Some(key.clone()),
+            at: self.at,
+            part: self.part,
+        });
         let i = self.tags.len() - 1;
         self.tag_index.insert(key, i);
         i

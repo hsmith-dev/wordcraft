@@ -85,3 +85,6 @@ mod tests;
 
 #[cfg(test)]
 mod fill_alpha_tests;
+
+#[cfg(test)]
+mod repeated_header_tests;

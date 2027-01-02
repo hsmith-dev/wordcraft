@@ -2479,6 +2479,8 @@ fn bookmark_destination_is_the_page_of_its_start() {
         picture_link_at: HashMap::new(),
         figure_links: Vec::new(),
         bookmarks: std::cell::OnceCell::new(),
+        repeats: Default::default(),
+        part: None,
     };
     let (page, x, y) = ex.bookmark("target").unwrap();
     assert_eq!(page, 1, "the bookmark is on the second page");

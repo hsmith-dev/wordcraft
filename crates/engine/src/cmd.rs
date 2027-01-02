@@ -650,8 +650,10 @@ fn split_para_as(s: &mut Session, at: &Pos, enter: bool) -> Result<Pos, CmdError
             let p = s.doc.para_mut(new.story, &new.path)?;
             p.props.style = Some(n);
             p.props.numbering = None;
-            // A heading's character formatting doesn't carry into body text.
-            p.mark = CharProps::default();
+            // A heading's character formatting doesn't carry into body text. Its language does:
+            // the writer goes on in the language they were writing in (#12903).
+            let at_split = std::mem::take(&mut p.mark);
+            p.mark = CharProps { lang: at_split.lang, lang_bidi: at_split.lang_bidi, lang_ea: at_split.lang_ea, ..CharProps::default() };
         }
     }
     if s.doc.settings.track_changes {
